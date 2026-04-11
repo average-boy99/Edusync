@@ -1,0 +1,130 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Stores user information and roles.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "name": { "type": "string" },
+        "email": { "type": "string", "format": "email" },
+        "role": { "type": "string", "enum": ["student", "teacher", "admin"] },
+        "semester": { "type": "string" },
+        "courses": { "type": "array", "items": { "type": "string" } },
+        "studentId": { "type": "string" }
+      },
+      "required": ["uid", "name", "email", "role"]
+    },
+    "Course": {
+      "title": "Course",
+      "description": "Educational courses offered.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "code": { "type": "string" },
+        "teacherId": { "type": "string" },
+        "semester": { "type": "string" }
+      },
+      "required": ["id", "name", "code", "teacherId", "semester"]
+    },
+    "AttendanceRecord": {
+      "title": "Attendance Record",
+      "description": "Daily attendance for students in courses.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "studentId": { "type": "string" },
+        "courseId": { "type": "string" },
+        "date": { "type": "string", "format": "date-time" },
+        "status": { "type": "string", "enum": ["present", "absent", "late"] }
+      },
+      "required": ["id", "studentId", "courseId", "date", "status"]
+    },
+    "Exam": {
+      "title": "Exam",
+      "description": "Exam details for courses.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "courseId": { "type": "string" },
+        "title": { "type": "string" },
+        "type": { "type": "string", "enum": ["MST", "Final", "Quiz"] },
+        "maxMarks": { "type": "number" },
+        "date": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "courseId", "title", "type", "maxMarks", "date"]
+    },
+    "Score": {
+      "title": "Score",
+      "description": "Student marks for specific exams.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "studentId": { "type": "string" },
+        "examId": { "type": "string" },
+        "marksObtained": { "type": "number" }
+      },
+      "required": ["id", "studentId", "examId", "marksObtained"]
+    },
+    "QuestionPaper": {
+      "title": "Question Paper",
+      "description": "Previous year question papers.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "courseId": { "type": "string" },
+        "title": { "type": "string" },
+        "type": { "type": "string", "enum": ["MST", "Final"] },
+        "year": { "type": "string" },
+        "fileUrl": { "type": "string", "format": "uri" }
+      },
+      "required": ["id", "courseId", "title", "type", "year", "fileUrl"]
+    },
+    "Feedback": {
+      "title": "Feedback",
+      "description": "Student feedback for teachers.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "studentId": { "type": "string" },
+        "teacherId": { "type": "string" },
+        "courseId": { "type": "string" },
+        "rating": { "type": "number" },
+        "comment": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "studentId", "teacherId", "courseId", "rating", "comment", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "UserProfile",
+      "description": "User profile documents."
+    },
+    "/courses/{courseId}": {
+      "schema": "Course",
+      "description": "Course documents."
+    },
+    "/attendance/{recordId}": {
+      "schema": "AttendanceRecord",
+      "description": "Attendance records."
+    },
+    "/exams/{examId}": {
+      "schema": "Exam",
+      "description": "Exam definitions."
+    },
+    "/scores/{scoreId}": {
+      "schema": "Score",
+      "description": "Student scores."
+    },
+    "/questionPapers/{paperId}": {
+      "schema": "QuestionPaper",
+      "description": "Question paper repository."
+    },
+    "/feedback/{feedbackId}": {
+      "schema": "Feedback",
+      "description": "Teacher feedback."
+    }
+  }
+}

@@ -1,0 +1,184 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Collection: users
+    // Document ID: {userId}
+    // Fields:
+    //   - uid: string (required)
+    //   - name: string (required, size < 100)
+    //   - email: string (required, email format)
+    //   - role: string (required, ['student', 'teacher', 'admin'])
+    //   - semester: string (optional)
+    //   - courses: list (optional, strings)
+    //   - studentId: string (optional)
+    //
+    // Collection: courses
+    // Document ID: {courseId}
+    // Fields:
+    //   - id: string (required)
+    //   - name: string (required, size < 100)
+    //   - code: string (required, size < 20)
+    //   - teacherId: string (required)
+    //   - semester: string (required)
+    //
+    // Collection: attendance
+    // Document ID: {recordId}
+    // Fields:
+    //   - id: string (required)
+    //   - studentId: string (required)
+    //   - courseId: string (required)
+    //   - date: timestamp (required)
+    //   - status: string (required, ['present', 'absent', 'late'])
+    //
+    // Collection: exams
+    // Document ID: {examId}
+    // Fields:
+    //   - id: string (required)
+    //   - courseId: string (required)
+    //   - title: string (required, size < 100)
+    //   - type: string (required, ['MST', 'Final', 'Quiz'])
+    //   - maxMarks: number (required, > 0)
+    //   - date: timestamp (required)
+    //
+    // Collection: scores
+    // Document ID: {scoreId}
+    // Fields:
+    //   - id: string (required)
+    //   - studentId: string (required)
+    //   - examId: string (required)
+    //   - marksObtained: number (required, >= 0)
+    //
+    // Collection: questionPapers
+    // Document ID: {paperId}
+    // Fields:
+    //   - id: string (required)
+    //   - courseId: string (required)
+    //   - title: string (required, size < 100)
+    //   - type: string (required, ['MST', 'Final'])
+    //   - year: string (required, size == 4)
+    //   - fileUrl: string (required, url format)
+    //
+    // Collection: feedback
+    // Document ID: {feedbackId}
+    // Fields:
+    //   - id: string (required)
+    //   - studentId: string (required)
+    //   - teacherId: string (required)
+    //   - courseId: string (required)
+    //   - rating: number (required, 1-5)
+    //   - comment: string (required, size < 1000)
+    //   - createdAt: timestamp (required)
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() && 
+        (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin' ||
+         (request.auth.token.email == "aawas1289@gmail.com" && request.auth.token.email_verified == true));
+    }
+
+    function isTeacher() {
+      return isAuthenticated() && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'teacher';
+    }
+
+    function isStudent() {
+      return isAuthenticated() && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'student';
+    }
+
+    function isValidEmail(email) {
+      return email is string && email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    function isValidUrl(url) {
+      return url is string && (url.matches("^https://.*") || url.matches("^http://.*"));
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    function isValidUser(data) {
+      return data.uid is string && data.uid == request.auth.uid &&
+             data.name is string && data.name.size() < 100 &&
+             data.email is string && isValidEmail(data.email) &&
+             data.role in ['student', 'teacher', 'admin'];
+    }
+
+    function isValidAttendance(data) {
+      return data.studentId is string && data.courseId is string &&
+             data.date is timestamp && data.status in ['present', 'absent', 'late'];
+    }
+
+    function isValidScore(data) {
+      return data.studentId is string && data.examId is string &&
+             data.marksObtained is number && data.marksObtained >= 0;
+    }
+
+    // ===============================================================
+    // Rules
+    // ===============================================================
+
+    match /users/{userId} {
+      allow read: if isAuthenticated();
+      allow create: if isOwner(userId) && isValidUser(request.resource.data) && 
+                      (request.resource.data.role != 'admin' || isAdmin());
+      allow update: if isOwner(userId) && isValidUser(request.resource.data) && 
+                      (request.resource.data.role == resource.data.role || isAdmin());
+    }
+
+    match /courses/{courseId} {
+      allow read: if isAuthenticated();
+      allow create: if (isTeacher() || isAdmin()) && request.resource.data.teacherId == request.auth.uid;
+      allow update: if (isTeacher() || isAdmin()) && resource.data.teacherId == request.auth.uid;
+      allow delete: if isAdmin();
+    }
+
+    match /attendance/{recordId} {
+      allow read: if isAuthenticated() && (isOwner(resource.data.studentId) || isTeacher() || isAdmin());
+      allow create: if (isTeacher() || isAdmin()) && isValidAttendance(request.resource.data);
+      allow update: if (isTeacher() || isAdmin()) && isValidAttendance(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /exams/{examId} {
+      allow read: if isAuthenticated();
+      allow write: if isTeacher() || isAdmin();
+    }
+
+    match /scores/{scoreId} {
+      allow read: if isAuthenticated() && (isOwner(resource.data.studentId) || isTeacher() || isAdmin());
+      allow create: if (isTeacher() || isAdmin()) && isValidScore(request.resource.data);
+      allow update: if (isTeacher() || isAdmin()) && isValidScore(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    match /questionPapers/{paperId} {
+      allow read: if isAuthenticated();
+      allow write: if isTeacher() || isAdmin();
+    }
+
+    match /feedback/{feedbackId} {
+      allow read: if isAdmin() || (isTeacher() && resource.data.teacherId == request.auth.uid);
+      allow create: if isStudent() && request.resource.data.studentId == request.auth.uid;
+      allow update, delete: if isAdmin();
+    }
+  }
+}
