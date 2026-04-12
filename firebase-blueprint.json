@@ -11,7 +11,11 @@
         "role": { "type": "string", "enum": ["student", "teacher", "admin"] },
         "semester": { "type": "string" },
         "courses": { "type": "array", "items": { "type": "string" } },
-        "studentId": { "type": "string" }
+        "studentId": { "type": "string" },
+        "photoUrl": { "type": "string", "format": "uri" },
+        "course": { "type": "string" },
+        "phoneNumber": { "type": "string" },
+        "isProfileComplete": { "type": "boolean" }
       },
       "required": ["uid", "name", "email", "role"]
     },
@@ -81,20 +85,60 @@
       },
       "required": ["id", "courseId", "title", "type", "year", "fileUrl"]
     },
-    "Feedback": {
-      "title": "Feedback",
-      "description": "Student feedback for teachers.",
+    "AttendanceSession": {
+      "title": "Attendance Session",
+      "description": "A live attendance session started by a teacher.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "courseId": { "type": "string" },
+        "teacherId": { "type": "string" },
+        "startTime": { "type": "string", "format": "date-time" },
+        "endTime": { "type": "string", "format": "date-time" },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "radius": { "type": "number" },
+        "isActive": { "type": "boolean" },
+        "usePin": { "type": "boolean" },
+        "pin": { "type": "string" }
+      },
+      "required": ["id", "courseId", "teacherId", "startTime", "latitude", "longitude", "radius", "isActive"]
+    },
+    "Assignment": {
+      "title": "Assignment",
+      "description": "Assignments posted by teachers for a course.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "courseId": { "type": "string" },
+        "teacherId": { "type": "string" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "fileUrl": { "type": "string", "format": "uri" },
+        "fileName": { "type": "string" },
+        "type": { "type": "string", "enum": ["text", "pdf"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "dueDate": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "courseId", "teacherId", "title", "type", "createdAt"]
+    },
+    "InternalGrade": {
+      "title": "Internal Grade",
+      "description": "Internal assessment marks for students.",
       "type": "object",
       "properties": {
         "id": { "type": "string" },
         "studentId": { "type": "string" },
-        "teacherId": { "type": "string" },
         "courseId": { "type": "string" },
-        "rating": { "type": "number" },
-        "comment": { "type": "string" },
-        "createdAt": { "type": "string", "format": "date-time" }
+        "msg1": { "type": "number" },
+        "msg2": { "type": "number" },
+        "attendanceMarks": { "type": "number" },
+        "assignmentMarks": { "type": "number" },
+        "otherInternal": { "type": "number" },
+        "totalInternal": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "studentId", "teacherId", "courseId", "rating", "comment", "createdAt"]
+      "required": ["id", "studentId", "courseId", "msg1", "msg2", "attendanceMarks", "assignmentMarks", "otherInternal", "totalInternal", "updatedAt"]
     }
   },
   "firestore": {
@@ -122,9 +166,17 @@
       "schema": "QuestionPaper",
       "description": "Question paper repository."
     },
-    "/feedback/{feedbackId}": {
-      "schema": "Feedback",
-      "description": "Teacher feedback."
+    "/attendanceSessions/{sessionId}": {
+      "schema": "AttendanceSession",
+      "description": "Live attendance sessions."
+    },
+    "/assignments/{assignmentId}": {
+      "schema": "Assignment",
+      "description": "Course assignments."
+    },
+    "/internalGrades/{gradeId}": {
+      "schema": "InternalGrade",
+      "description": "Student internal assessment grades."
     }
   }
 }

@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { UserProfile, AttendanceRecord, Course } from '../types';
 import { db } from '../lib/firebase';
-import { collection, query, where, onSnapshot, addDoc, serverTimestamp, getDocs } from 'firebase/firestore';
+import { collection, query, where, onSnapshot, addDoc, serverTimestamp, getDocs, Timestamp } from 'firebase/firestore';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
@@ -9,6 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Badge } from '@/components/ui/badge';
 import { CalendarCheck, UserCheck, UserX, Clock, Filter } from 'lucide-react';
 import { format } from 'date-fns';
+import { handleFirestoreError, OperationType } from '../lib/firebase';
 
 interface AttendanceProps {
   profile: UserProfile | null;
@@ -45,6 +46,8 @@ export default function Attendance({ profile }: AttendanceProps) {
       if (courseList.length > 0 && !selectedCourse) {
         setSelectedCourse(courseList[0].id);
       }
+    }, (error) => {
+      handleFirestoreError(error, OperationType.LIST, 'courses');
     });
 
     return () => unsubscribe();
@@ -54,9 +57,24 @@ export default function Attendance({ profile }: AttendanceProps) {
     if (!selectedCourse) return;
 
     // Fetch attendance for selected course
-    const q = query(collection(db, 'attendance'), where('courseId', '==', selectedCourse));
+    let q;
+    if (isTeacher) {
+      q = query(collection(db, 'attendance'), where('courseId', '==', selectedCourse));
+    } else {
+      q = query(collection(db, 'attendance'), where('courseId', '==', selectedCourse), where('studentId', '==', profile?.uid));
+    }
+
     const unsubscribe = onSnapshot(q, (snapshot) => {
-      setAttendance(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as AttendanceRecord)));
+      setAttendance(snapshot.docs.map(doc => {
+        const data = doc.data();
+        return { 
+          id: doc.id, 
+          ...data,
+          date: data.date instanceof Timestamp ? data.date.toDate().toISOString() : data.date
+        } as AttendanceRecord;
+      }));
+    }, (error) => {
+      handleFirestoreError(error, OperationType.LIST, 'attendance');
     });
 
     // Fetch students enrolled in the selected course

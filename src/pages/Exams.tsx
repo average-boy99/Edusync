@@ -1,15 +1,18 @@
 import { useState, useEffect } from 'react';
 import { UserProfile, Exam, Score, Course } from '../types';
 import { db } from '../lib/firebase';
-import { collection, query, where, onSnapshot, addDoc, getDocs, doc, setDoc } from 'firebase/firestore';
+import { collection, query, where, onSnapshot, addDoc, getDocs, doc, setDoc, Timestamp } from 'firebase/firestore';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Badge } from '@/components/ui/badge';
+import { cn } from '@/lib/utils';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogDescription, DialogFooter } from '@/components/ui/dialog';
 import { Calculator, GraduationCap, Plus, Trophy, Target, UserCheck, Save } from 'lucide-react';
 import { motion } from 'motion/react';
+import { handleFirestoreError, OperationType } from '../lib/firebase';
 
 interface ExamsProps {
   profile: UserProfile | null;
@@ -23,10 +26,30 @@ export default function Exams({ profile }: ExamsProps) {
   const [selectedExam, setSelectedExam] = useState<string>('');
   const [students, setStudents] = useState<UserProfile[]>([]);
   const [markingData, setMarkingData] = useState<Record<string, string>>({});
+  const [isAddExamOpen, setIsAddExamOpen] = useState(false);
+  const [newExam, setNewExam] = useState({
+    title: '',
+    type: 'MST' as Exam['type'],
+    maxMarks: '100',
+    date: new Date().toISOString().split('T')[0]
+  });
   
   // Calculator state
-  const [calcMarks, setCalcMarks] = useState({ mst: '', final: '', assignments: '' });
-  const [finalGrade, setFinalGrade] = useState<number | null>(null);
+  const [calcMarks, setCalcMarks] = useState({ 
+    mst1: '', 
+    mst2: '', 
+    finalExam: '', 
+    assignments: '', 
+    attendance: '' 
+  });
+  const [calcResult, setCalcResult] = useState<{
+    total: number;
+    mstAvg: number;
+    assignAvg: number;
+    attendanceMarks: number;
+    isEligibleForMst: boolean;
+    passedMst: boolean;
+  } | null>(null);
 
   const isTeacher = profile?.role === 'teacher' || profile?.role === 'admin';
 
@@ -50,6 +73,8 @@ export default function Exams({ profile }: ExamsProps) {
       const courseList = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Course));
       setCourses(courseList);
       if (courseList.length > 0 && !selectedCourse) setSelectedCourse(courseList[0].id);
+    }, (error) => {
+      handleFirestoreError(error, OperationType.LIST, 'courses');
     });
     return () => unsubscribe();
   }, [profile]);
@@ -59,14 +84,31 @@ export default function Exams({ profile }: ExamsProps) {
 
     const qExams = query(collection(db, 'exams'), where('courseId', '==', selectedCourse));
     const unsubExams = onSnapshot(qExams, (snapshot) => {
-      const examList = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Exam));
+      const examList = snapshot.docs.map(doc => {
+        const data = doc.data();
+        return { 
+          id: doc.id, 
+          ...data,
+          date: data.date instanceof Timestamp ? data.date.toDate().toISOString() : data.date
+        } as Exam;
+      });
       setExams(examList);
       if (examList.length > 0 && !selectedExam) setSelectedExam(examList[0].id);
+    }, (error) => {
+      handleFirestoreError(error, OperationType.LIST, 'exams');
     });
 
-    const qScores = query(collection(db, 'scores'));
+    let qScores;
+    if (isTeacher) {
+      qScores = query(collection(db, 'scores')); // Teachers see all scores
+    } else {
+      qScores = query(collection(db, 'scores'), where('studentId', '==', profile?.uid));
+    }
+
     const unsubScores = onSnapshot(qScores, (snapshot) => {
       setScores(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as Score)));
+    }, (error) => {
+      handleFirestoreError(error, OperationType.LIST, 'scores');
     });
 
     const fetchStudents = async () => {
@@ -101,13 +143,54 @@ export default function Exams({ profile }: ExamsProps) {
     }
   };
 
+  const handleAddExam = async () => {
+    if (!selectedCourse || !newExam.title) return;
+    try {
+      const examRef = collection(db, 'exams');
+      const docRef = await addDoc(examRef, {
+        courseId: selectedCourse,
+        title: newExam.title,
+        type: newExam.type,
+        maxMarks: parseFloat(newExam.maxMarks),
+        date: new Date(newExam.date).toISOString()
+      });
+      // Update the ID field as well
+      await setDoc(doc(db, 'exams', docRef.id), { id: docRef.id }, { merge: true });
+      setIsAddExamOpen(false);
+      setNewExam({ title: '', type: 'MST', maxMarks: '100', date: new Date().toISOString().split('T')[0] });
+    } catch (error) {
+      console.error('Error adding exam:', error);
+    }
+  };
   const calculateFinal = () => {
-    const mst = parseFloat(calcMarks.mst) || 0;
-    const final = parseFloat(calcMarks.final) || 0;
-    const assignments = parseFloat(calcMarks.assignments) || 0;
+    const m1 = parseFloat(calcMarks.mst1) || 0;
+    const m2 = parseFloat(calcMarks.mst2) || 0;
+    const final = parseFloat(calcMarks.finalExam) || 0;
+    const attPercent = parseFloat(calcMarks.attendance) || 0;
     
-    const total = (mst * 0.3) + (final * 0.5) + (assignments * 0.2);
-    setFinalGrade(total);
+    // Parse assignments (comma separated)
+    const assignList = calcMarks.assignments.split(',').map(v => parseFloat(v.trim())).filter(v => !isNaN(v));
+    const assignAvg = assignList.length > 0 ? assignList.reduce((a, b) => a + b, 0) / assignList.length : 0;
+    
+    const mstAvg = (m1 + m2) / 2;
+    const isEligibleForMst = attPercent > 70;
+    const passedMst = mstAvg >= 8;
+    
+    // Attendance marks (out of 6) - assuming linear scaling for simplicity if not specified
+    // or just 6 marks if > 70%? Usually it's a scale. I'll use linear: (att / 100) * 6
+    const attendanceMarks = (attPercent / 100) * 6;
+    
+    const internalTotal = mstAvg + assignAvg + attendanceMarks;
+    const total = internalTotal + final;
+
+    setCalcResult({
+      total,
+      mstAvg,
+      assignAvg,
+      attendanceMarks,
+      isEligibleForMst,
+      passedMst
+    });
   };
 
   return (
@@ -119,7 +202,7 @@ export default function Exams({ profile }: ExamsProps) {
         </div>
         <Select value={selectedCourse} onValueChange={setSelectedCourse}>
           <SelectTrigger className="w-[200px] bg-white">
-            <SelectValue placeholder="Select Course" />
+            <SelectValue placeholder="Select Classroom" />
           </SelectTrigger>
           <SelectContent>
             {courses.map(course => (
@@ -141,46 +224,99 @@ export default function Exams({ profile }: ExamsProps) {
               <CardDescription>Estimate your final score based on weights.</CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
-              <div className="space-y-2">
-                <label className="text-sm font-medium text-neutral-600">MST Marks (30%)</label>
-                <Input 
-                  type="number" 
-                  placeholder="e.g. 85" 
-                  value={calcMarks.mst}
-                  onChange={(e) => setCalcMarks({...calcMarks, mst: e.target.value})}
-                  className="bg-white"
-                />
+              <div className="grid grid-cols-2 gap-4">
+                <div className="space-y-2">
+                  <label className="text-sm font-medium text-neutral-600">MST 1 (24)</label>
+                  <Input 
+                    type="number" 
+                    placeholder="0-24" 
+                    value={calcMarks.mst1}
+                    onChange={(e) => setCalcMarks({...calcMarks, mst1: e.target.value})}
+                    className="bg-white"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <label className="text-sm font-medium text-neutral-600">MST 2 (24)</label>
+                  <Input 
+                    type="number" 
+                    placeholder="0-24" 
+                    value={calcMarks.mst2}
+                    onChange={(e) => setCalcMarks({...calcMarks, mst2: e.target.value})}
+                    className="bg-white"
+                  />
+                </div>
               </div>
               <div className="space-y-2">
-                <label className="text-sm font-medium text-neutral-600">Final Exam (50%)</label>
+                <label className="text-sm font-medium text-neutral-600">Assignments (10 each, comma separated)</label>
                 <Input 
-                  type="number" 
-                  placeholder="e.g. 90" 
-                  value={calcMarks.final}
-                  onChange={(e) => setCalcMarks({...calcMarks, final: e.target.value})}
-                  className="bg-white"
-                />
-              </div>
-              <div className="space-y-2">
-                <label className="text-sm font-medium text-neutral-600">Assignments (20%)</label>
-                <Input 
-                  type="number" 
-                  placeholder="e.g. 95" 
+                  placeholder="e.g. 8, 9, 7" 
                   value={calcMarks.assignments}
                   onChange={(e) => setCalcMarks({...calcMarks, assignments: e.target.value})}
                   className="bg-white"
                 />
               </div>
-              <Button className="w-full mt-4" onClick={calculateFinal}>Calculate</Button>
+              <div className="grid grid-cols-2 gap-4">
+                <div className="space-y-2">
+                  <label className="text-sm font-medium text-neutral-600">Final Exam (60)</label>
+                  <Input 
+                    type="number" 
+                    placeholder="0-60" 
+                    value={calcMarks.finalExam}
+                    onChange={(e) => setCalcMarks({...calcMarks, finalExam: e.target.value})}
+                    className="bg-white"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <label className="text-sm font-medium text-neutral-600">Attendance %</label>
+                  <Input 
+                    type="number" 
+                    placeholder="e.g. 85" 
+                    value={calcMarks.attendance}
+                    onChange={(e) => setCalcMarks({...calcMarks, attendance: e.target.value})}
+                    className="bg-white"
+                  />
+                </div>
+              </div>
+              <Button className="w-full mt-4" onClick={calculateFinal}>Calculate Result</Button>
               
-              {finalGrade !== null && (
+              {calcResult && (
                 <motion.div 
                   initial={{ opacity: 0, scale: 0.9 }}
                   animate={{ opacity: 1, scale: 1 }}
-                  className="mt-6 p-4 bg-white rounded-xl text-center border border-primary/20"
+                  className="mt-6 p-4 bg-white rounded-xl space-y-3 border border-primary/20"
                 >
-                  <p className="text-sm text-neutral-500 font-medium">Estimated Final Grade</p>
-                  <h4 className="text-4xl font-bold text-primary mt-1">{finalGrade.toFixed(1)}%</h4>
+                  <div className="text-center pb-2 border-b border-neutral-100">
+                    <p className="text-sm text-neutral-500 font-medium">Total Score</p>
+                    <h4 className="text-4xl font-bold text-primary mt-1">{calcResult.total.toFixed(1)}/100</h4>
+                  </div>
+                  
+                  <div className="space-y-2 text-sm">
+                    <div className="flex justify-between">
+                      <span className="text-neutral-500">MST Average:</span>
+                      <span className={cn("font-bold", calcResult.passedMst ? "text-emerald-600" : "text-destructive")}>
+                        {calcResult.mstAvg.toFixed(1)}/24
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-neutral-500">Assignment Avg:</span>
+                      <span className="font-bold text-neutral-700">{calcResult.assignAvg.toFixed(1)}/10</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-neutral-500">Attendance Marks:</span>
+                      <span className="font-bold text-neutral-700">{calcResult.attendanceMarks.toFixed(1)}/6</span>
+                    </div>
+                  </div>
+
+                  {!calcResult.isEligibleForMst && (
+                    <div className="p-2 bg-destructive/10 text-destructive text-[10px] rounded font-bold uppercase text-center">
+                      Low Attendance: Ineligible for MST
+                    </div>
+                  )}
+                  {!calcResult.passedMst && (
+                    <div className="p-2 bg-destructive/10 text-destructive text-[10px] rounded font-bold uppercase text-center">
+                      Failed MST Section (Min 8 req.)
+                    </div>
+                  )}
                 </motion.div>
               )}
             </CardContent>
@@ -262,9 +398,67 @@ export default function Exams({ profile }: ExamsProps) {
                   <CardDescription>Official marks assigned by teachers.</CardDescription>
                 </div>
                 {isTeacher && (
-                  <Button size="sm" className="gap-2">
-                    <Plus className="w-4 h-4" /> Add Exam
-                  </Button>
+                  <Dialog open={isAddExamOpen} onOpenChange={setIsAddExamOpen}>
+                    <DialogTrigger render={(props) => (
+                      <Button size="sm" className="gap-2" {...props}>
+                        <Plus className="w-4 h-4" /> Add Exam
+                      </Button>
+                    )} />
+                    <DialogContent className="bg-white">
+                      <DialogHeader>
+                        <DialogTitle>Add New Exam</DialogTitle>
+                        <DialogDescription>Create a new exam for this classroom.</DialogDescription>
+                      </DialogHeader>
+                      <div className="space-y-4 py-4">
+                        <div className="space-y-2">
+                          <label className="text-sm font-medium">Exam Title</label>
+                          <Input 
+                            placeholder="e.g. Mid Semester Test 1" 
+                            value={newExam.title}
+                            onChange={(e) => setNewExam({...newExam, title: e.target.value})}
+                          />
+                        </div>
+                        <div className="grid grid-cols-2 gap-4">
+                          <div className="space-y-2">
+                            <label className="text-sm font-medium">Type</label>
+                            <Select 
+                              value={newExam.type} 
+                              onValueChange={(v: any) => setNewExam({...newExam, type: v})}
+                            >
+                              <SelectTrigger>
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent className="bg-white">
+                                <SelectItem value="MST">MST</SelectItem>
+                                <SelectItem value="Final">Final</SelectItem>
+                                <SelectItem value="Quiz">Quiz</SelectItem>
+                              </SelectContent>
+                            </Select>
+                          </div>
+                          <div className="space-y-2">
+                            <label className="text-sm font-medium">Max Marks</label>
+                            <Input 
+                              type="number" 
+                              value={newExam.maxMarks}
+                              onChange={(e) => setNewExam({...newExam, maxMarks: e.target.value})}
+                            />
+                          </div>
+                        </div>
+                        <div className="space-y-2">
+                          <label className="text-sm font-medium">Date</label>
+                          <Input 
+                            type="date" 
+                            value={newExam.date}
+                            onChange={(e) => setNewExam({...newExam, date: e.target.value})}
+                          />
+                        </div>
+                      </div>
+                      <DialogFooter>
+                        <Button variant="ghost" onClick={() => setIsAddExamOpen(false)}>Cancel</Button>
+                        <Button onClick={handleAddExam} disabled={!newExam.title}>Create Exam</Button>
+                      </DialogFooter>
+                    </DialogContent>
+                  </Dialog>
                 )}
               </CardHeader>
               <CardContent>

@@ -25,18 +25,21 @@ This document provides a comprehensive overview of **EduSync Pro**, its features
 - Real-time updates and status badges.
 
 ### 3. Exams & Performance
-- **Teacher Marking Sheet**: Teachers can select an exam and enter marks for all enrolled students.
-- **Final Grade Calculator**: Students can estimate their final grades based on weighted scores (MST, Final, Assignments).
-- **Performance Insights**: Dashboard cards showing highest scores and class rank.
+- **Grading System**:
+    - **MST (24 Marks)**: Two MST exams are conducted; the final MST score is the average of both.
+    - **Assignments (10 Marks)**: Multiple assignments are averaged to a final score out of 10.
+    - **Attendance (6 Marks)**: Contributes to the internal total.
+    - **Final Exam (60 Marks)**: The major external assessment.
+    - **Internal Total (40 Marks)**: Sum of MST Average (24) + Assignment Average (10) + Attendance (6).
+- **Academic Conditions**:
+    - **MST Eligibility**: Students must maintain >70% attendance to be eligible for MST exams.
+    - **MST Pass Criteria**: A minimum average of 8/24 is required in MSTs to pass that section.
+- **Final Grade Calculator**: A specialized tool that enforces these rules, checking for eligibility and pass criteria while estimating the final 100-mark score.
 
 ### 4. Question Paper Repository
 - A central hub for MST and Final question papers.
 - Search and filter by subject or exam type.
 - Downloadable resources (placeholder).
-
-### 5. Feedback System
-- **Students** can provide anonymous feedback and ratings for their courses.
-- **Teachers/Admins** can view received feedback to improve teaching quality.
 
 ---
 
@@ -55,7 +58,7 @@ The database structure is defined in `firebase-blueprint.json`. Key collections:
 - `exams`: Exam definitions.
 - `scores`: Student marks.
 - `questionPapers`: Repository items.
-- `feedback`: Student reviews.
+- `assignments`: Course assignments.
 
 ### 3. Security Rules
 Robust rules in `firestore.rules` ensure:

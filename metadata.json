@@ -1,5 +1,5 @@
 {
   "name": "EduSync Pro",
   "description": "A comprehensive educational management system with real-time attendance, exam scoring, and student-teacher portals.",
-  "requestFramePermissions": []
+  "requestFramePermissions": ["geolocation", "camera"]
 }

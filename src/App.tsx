@@ -6,8 +6,8 @@
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import { useEffect, useState } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
-import { doc, getDoc, setDoc } from 'firebase/firestore';
-import { auth, db } from './lib/firebase';
+import { doc, onSnapshot, setDoc, getDoc } from 'firebase/firestore';
+import { auth, db, handleFirestoreError, OperationType } from './lib/firebase';
 import { UserProfile } from './types';
 
 // Pages (to be created)
@@ -16,8 +16,8 @@ import Dashboard from './pages/Dashboard';
 import Attendance from './pages/Attendance';
 import Exams from './pages/Exams';
 import QuestionPapers from './pages/QuestionPapers';
-import Feedback from './pages/Feedback';
 import Classrooms from './pages/Classrooms';
+import CompleteProfile from './pages/CompleteProfile';
 import Layout from './components/Layout';
 
 export default function App() {
@@ -26,34 +26,57 @@ export default function App() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
+    let unsubscribeProfile: (() => void) | null = null;
+
+    const unsubscribeAuth = onAuthStateChanged(auth, async (firebaseUser) => {
+      // Clean up previous profile listener if any
+      if (unsubscribeProfile) {
+        unsubscribeProfile();
+        unsubscribeProfile = null;
+      }
+
       if (firebaseUser) {
         setUser(firebaseUser);
-        const docRef = doc(db, 'users', firebaseUser.uid);
-        const docSnap = await getDoc(docRef);
-
-        if (docSnap.exists()) {
-          setProfile(docSnap.data() as UserProfile);
-        } else {
-          // New user, default to student for now
-          const newProfile: UserProfile = {
-            uid: firebaseUser.uid,
-            name: firebaseUser.displayName || 'New User',
-            email: firebaseUser.email || '',
-            role: 'student',
-            semester: '1',
-          };
-          await setDoc(docRef, newProfile);
-          setProfile(newProfile);
-        }
+        const userRef = doc(db, 'users', firebaseUser.uid);
+        
+        // Use onSnapshot for real-time profile updates
+        unsubscribeProfile = onSnapshot(userRef, async (docSnap) => {
+          if (docSnap.exists()) {
+            setProfile(docSnap.data() as UserProfile);
+            setLoading(false);
+          } else {
+            // New user initialization
+            try {
+              const newProfile: UserProfile = {
+                uid: firebaseUser.uid,
+                name: firebaseUser.displayName || 'New User',
+                email: firebaseUser.email || '',
+                role: 'student',
+                semester: '1',
+                isProfileComplete: false,
+              };
+              await setDoc(userRef, newProfile);
+              // setProfile will be called by the next onSnapshot trigger
+            } catch (error) {
+              handleFirestoreError(error, OperationType.CREATE, `users/${firebaseUser.uid}`);
+              setLoading(false);
+            }
+          }
+        }, (error) => {
+          handleFirestoreError(error, OperationType.GET, `users/${firebaseUser.uid}`);
+          setLoading(false);
+        });
       } else {
         setUser(null);
         setProfile(null);
+        setLoading(false);
       }
-      setLoading(false);
     });
 
-    return () => unsubscribe();
+    return () => {
+      unsubscribeAuth();
+      if (unsubscribeProfile) unsubscribeProfile();
+    };
   }, []);
 
   if (loading) {
@@ -64,20 +87,40 @@ export default function App() {
     );
   }
 
+  const isProfileComplete = profile?.isProfileComplete === true;
+
   return (
     <Router>
       <Routes>
         <Route path="/login" element={!user ? <Login /> : <Navigate to="/" />} />
+        
+        <Route 
+          path="/complete-profile" 
+          element={user && !isProfileComplete ? <CompleteProfile profile={profile} /> : <Navigate to="/" />} 
+        />
+
         <Route
           path="/"
-          element={user ? <Layout profile={profile} /> : <Navigate to="/login" />}
+          element={
+            user ? (
+              isProfileComplete ? (
+                <Layout profile={profile} />
+              ) : (
+                <Navigate to="/complete-profile" />
+              )
+            ) : (
+              <Navigate to="/login" />
+            )
+          }
         >
           <Route index element={<Dashboard profile={profile} />} />
           <Route path="classrooms" element={<Classrooms profile={profile} />} />
-          <Route path="attendance" element={<Attendance profile={profile} />} />
+          <Route 
+            path="attendance" 
+            element={profile?.role !== 'student' ? <Attendance profile={profile} /> : <Navigate to="/" />} 
+          />
           <Route path="exams" element={<Exams profile={profile} />} />
           <Route path="papers" element={<QuestionPapers profile={profile} />} />
-          <Route path="feedback" element={<Feedback profile={profile} />} />
         </Route>
       </Routes>
     </Router>
